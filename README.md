@@ -49,7 +49,7 @@ Secretari/
 
 See [server/README.md](server/README.md) for the setup commands and systemd
 configuration. OpenAI keys in the old `.env` file are ignored. Model settings are reread every
-five seconds, and the backend records private usage metadata for administration.
+five minutes, and the backend records private usage metadata for administration.
 
 ## Documentation
 

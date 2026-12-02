@@ -115,7 +115,7 @@ class Settings:
             usage_path=Path(values.get("USAGE_DATABASE", str(SERVER_DIR / ".data" / "usage.sqlite3"))).expanduser().resolve(),
             key_label=values.get("OPENAI_KEY_LABEL", "secretari-server"),
             store_client_ip=values.get("USAGE_STORE_CLIENT_IP", "false").lower() == "true",
-            refresh_seconds=number(values, "SETTINGS_REFRESH_SECONDS", "5", 1),
+            refresh_seconds=number(values, "SETTINGS_REFRESH_SECONDS", "300", 1),
             monthly_limit=number(values, "MONTHLY_USAGE_LIMIT", "15"),
             minimum_balance=number(values, "MINIMUM_BALANCE", "0.1"),
         )

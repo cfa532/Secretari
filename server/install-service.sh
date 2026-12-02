@@ -159,4 +159,4 @@ systemctl enable secretari.service
 systemctl restart secretari.service
 
 echo "Service restart requested. Inspect it with: systemctl status secretari.service"
-echo "Model edits in ${backend_dir%/server}/.env are polled every five seconds."
+echo "Model edits in ${backend_dir%/server}/.env are polled every five minutes."

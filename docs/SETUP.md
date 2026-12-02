@@ -66,7 +66,7 @@ private func configureURLs() {
 #### API Keys and Secrets
 - Backend API keys should be configured server-side
 - Set `OPENAI_API_KEY` and `JWT_SECRET_KEY` in the backend process environment; file credentials are ignored
-- Change `CURRENT_LLM_MODEL` in the watched model configuration file to switch models automatically within five seconds
+- Change `CURRENT_LLM_MODEL` in the watched model configuration file to switch models automatically within five minutes
 - See [the backend setup guide](../server/README.md) for shared iOS/Android server and systemd configuration
 - No hardcoded secrets in the iOS app
 - Authentication handled via JWT tokens

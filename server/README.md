@@ -90,7 +90,7 @@ to OpenAI's latest model family and offers lower cost than Astra. See the offici
 Modern OpenAI models omit the old client `temperature` parameter when unsupported.
 
 `CURRENT_LLM_MODEL` in the process environment supplies the startup default.
-The file selected by `MODEL_CONFIG_FILE` is reread every **5 seconds** and its
+The file selected by `MODEL_CONFIG_FILE` is reread every **5 minutes** and its
 `CURRENT_LLM_MODEL` overrides that default. Without `MODEL_CONFIG_FILE`, the watched
 file is `server/.env`. A separate file keeps live model changes away from secrets:
 
