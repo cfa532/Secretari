@@ -71,10 +71,14 @@ Access logging is disabled because the published clients send JWTs in WebSocket
 query strings. Application logs contain request IDs and error classes, not tokens,
 API keys, passwords, account objects, transcripts or generated text.
 
-Leither must expose its Hprose `/webapi/` endpoint locally. Set `LEITHER_PORT` to
-its port, or let the detector inspect local listening ports in 8000–9000 using
-`ss`/`netstat`. A failing explicit port produces a startup error. The current
-production Leither endpoint was found on **8088**; the old port cache was stale.
+Leither must expose its Hprose `/webapi/` endpoint locally. The default is
+**`LEITHER_PORT=auto`**: every server startup inspects local TCP listeners using
+`ss` or `netstat`, prioritizes processes named Leither, and verifies the required
+Leither RPC methods. There is no fixed port or port-range assumption. The current
+production endpoint was discovered on port 8088; that value is not pinned.
+The backend checks connectivity every minute and rediscovers the service if its
+port changes. An explicit numeric `LEITHER_PORT` remains available for hosts with
+multiple Leither instances and must point to a healthy compatible RPC service.
 Apple notification verification uses public certificates in `CA/`; it does not
 need the private App Store API signing key just to verify incoming notifications.
 
@@ -120,7 +124,7 @@ Other settings from optional `server/.env` retain process-environment precedence
 | `SIGNUP_BONUS`, `COST_EFFICIENCY` | Initial balance and billing multiplier |
 | `MINIMUM_BALANCE`, `MONTHLY_USAGE_LIMIT` | Defaults: 0.1 and 15 USD |
 | `NOTICE` | HTML returned to mobile clients |
-| `LEITHER_PORT` | Optional explicit local RPC port |
+| `LEITHER_PORT` | `auto` by default; optional numeric override |
 | `USAGE_DATABASE` | Ledger path; defaults to `server/.data/usage.sqlite3` |
 | `USAGE_STORE_CLIENT_IP` | Defaults to false; raw IP collection is opt-in |
 
@@ -182,8 +186,8 @@ sudoedit /etc/secretari/server.env
 ```
 
 Add `OPENAI_API_KEY` and `JWT_SECRET_KEY` in that server-only file; use `NAME=value`
-without `export`. It is outside the repository. Add `LEITHER_PORT=8088` for the
-current node. If the file already exists, edit it instead of overwriting it.
+without `export`. It is outside the repository. Keep `LEITHER_PORT=auto` for startup
+discovery. If the file already exists, edit it instead of overwriting it.
 
 The provided unit watches the existing `/home/pi/secretari/.env` for model changes
 and also reads its non-secret application settings. Keep model changes there:
@@ -203,6 +207,9 @@ After the backend environment and files have been staged, install the service:
 ```bash
 sudo bash /home/pi/secretari/server/install-service.sh
 ```
+
+To replace an existing numeric port override with automatic discovery, run the
+installer with `--auto-detect-leither`.
 
 The installer keeps private rollback copies of the service and credentials under
 `/etc/secretari/backups`, preserves the existing JWT signing value when available,

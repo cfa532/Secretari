@@ -15,6 +15,15 @@ if [[ ${EUID} -ne 0 ]]; then
     exit 1
 fi
 
+if [[ ${1:-} == "--auto-detect-leither" ]]; then
+    export SECRETARI_AUTO_DETECT_LEITHER=1
+    shift
+fi
+if [[ $# -ne 0 ]]; then
+    echo "Usage: sudo bash install-service.sh [--auto-detect-leither]" >&2
+    exit 1
+fi
+
 backend_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 python="${backend_dir}/.venv/bin/python"
 if [[ ! -x "$python" ]]; then
@@ -45,6 +54,7 @@ if not settings_file.is_file():
     raise SystemExit("Missing the existing application settings file: " + str(settings_file))
 values = dotenv_values(credentials) if credentials.is_file() else {}
 legacy_values = dotenv_values(settings_file)
+auto_detect = os.environ.get("SECRETARI_AUTO_DETECT_LEITHER") == "1"
 api_key = (values.get("OPENAI_API_KEY") or legacy_values.get("OPENAI_API_KEY") or "").strip()
 if not re.fullmatch(r"[A-Za-z0-9_-]{20,}", api_key):
     raise SystemExit("OPENAI_API_KEY is missing or malformed. No credentials have been printed.")
@@ -84,9 +94,11 @@ if not signing_key:
 existing = credentials.read_text() if credentials.is_file() else ""
 lines = [line for line in existing.splitlines()
          if not re.match(r"^\s*(?:export\s+)?(?:OPENAI_API_KEY|JWT_SECRET_KEY)\s*=", line)]
+if auto_detect:
+    lines = [line for line in lines if not re.match(r"^\s*(?:export\s+)?LEITHER_PORT\s*=", line)]
 lines.extend(["OPENAI_API_KEY=" + api_key, "JWT_SECRET_KEY=" + json.dumps(signing_key)])
-if not values.get("LEITHER_PORT"):
-    lines.append("LEITHER_PORT=8088")
+if auto_detect or not values.get("LEITHER_PORT"):
+    lines.append("LEITHER_PORT=auto")
 if not values.get("OPENAI_KEY_LABEL"):
     lines.append("OPENAI_KEY_LABEL=secretari-production")
 fd, temporary = tempfile.mkstemp(prefix=".server.env-", dir=credentials.parent)
@@ -111,6 +123,7 @@ sys.path.insert(0, str(backend))
 from runtime_config import Settings
 settings = Settings.load()
 print("Configuration ready; model=" + settings.model + "; key present=True")
+print("Leither port mode=" + ("auto" if settings.leither_port is None else str(settings.leither_port)))
 
 # The key has now been saved privately. Remove its legacy configuration entry
 # while preserving ownership so the unprivileged backend can read live settings.

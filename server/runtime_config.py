@@ -84,11 +84,11 @@ class Settings:
             raise ValueError("SECRETARI_PRODUCT_ID_IOS must contain ver0.productIDs and non-negative prices") from None
         port = values.get("LEITHER_PORT", "").strip()
         try:
-            port = int(port) if port else None
+            port = int(port) if port and port.lower() != "auto" else None
             if port is not None and not 1 <= port <= 65535:
                 raise ValueError
         except ValueError:
-            raise ValueError("LEITHER_PORT must be a port between 1 and 65535") from None
+            raise ValueError("LEITHER_PORT must be auto or a port between 1 and 65535") from None
         # A running process cannot observe edits to its parent's environment.
         # This non-secret file is reread and may override the startup model.
         configured_path = os.environ.get("MODEL_CONFIG_FILE")
