@@ -23,6 +23,7 @@ MANIFEST
 
 # Virtual Environment
 venv/
+.venv/
 env/
 ENV/
 env.bak/
@@ -32,6 +33,8 @@ venv.bak/
 .env
 .env.local
 .env.production
+.env.*
+leither_port_cache.json
 
 # Database
 *.db
@@ -60,3 +63,9 @@ htmlcov/
 # Temporary files
 *.tmp
 *.temp
+
+# Private usage database and local live model configuration
+.data/
+model.env
+*.sqlite3-wal
+*.sqlite3-shm

@@ -1,11 +1,2 @@
-langchain
-langchain_openai
-python-dotenv
-langchain-community
-websockets
-fastapi
-app-store-server-library
-apscheduler
-python-jose[cryptography]
-hprose
-aiohttp
+# Compatibility with the original backend's installation command.
+-r requirements.txt

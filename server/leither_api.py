@@ -1,54 +1,71 @@
-import hprose, json, time, sys
+import hprose, json, time
+import logging
 from datetime import datetime
 from utilities import UserInDB, UserOut, Purchase
-from dotenv import load_dotenv, dotenv_values
+from runtime_config import Settings
+from pet_hash import verify_password
 
 APPID_MIMEI_KEY: str = "FmKK37e1T0oGaQJXRMcMjyrmoxa"
 USER_ACCOUNT_KEY: str = "SECRETARI_APP_USER_ACCOUNT_KEY"
 MIMEI_EXT: str = "mimei file"
 MIMEI_COUPON_KEY: str = "SECRETARI_USER_COUPON_KEY"
-PRODUCTS={}     # in-app purchase products defined in Appconnect
+logger = logging.getLogger(__name__)
 
 class LeitherAPI:
  
-    def __init__(self):
-        self.client = hprose.HttpClient('http://localhost:8081/webapi/')
-        print(self.client.GetVar("", "ver"))
-        self.ppt = self.client.GetVarByContext("", "context_ppt")
-        self.api = self.client.Login(self.ppt)
-        self.sid = self.api.sid
-        self.uid = self.api.uid
+    def __init__(self, port, settings: Settings):
+        self.port = port
+        self.base_url = f"http://127.0.0.1:{port}/webapi/"
+        self.configure(settings)
+        self._initialize_client()
+
+    def configure(self, settings: Settings):
+        self.init_balance = settings.signup_bonus
+        self.cost_efficiency = settings.cost_efficiency
+        self.products = dict(settings.products["ver0"]["productIDs"])
+
+    def _initialize_client(self):
+        self.client = hprose.HttpClient(self.base_url)
+        passport = self.client.GetVarByContext("", "context_ppt")
+        session = self.client.Login(passport)
+        self.sid, self.uid = session.sid, session.uid
         self.mid = self.client.MMCreate(self.sid, APPID_MIMEI_KEY, "App", "secretari backend", 2, 0x07276705)
         self.sid_time = time.time()
+        logger.info("Leither storage initialized on port %s", self.port)
 
-        # user .env to update important parameters. To update app settings without reboot.
-        self.load_env()
+    def update_port(self, new_port):
+        if new_port != self.port:
+            self.port = new_port
+            self.base_url = f"http://127.0.0.1:{new_port}/webapi/"
+            self._initialize_client()
 
-        print("sid  ", self.sid)
-        print("uid  ", self.uid)
-        print("mid  ", self.mid)
+    def get_active_user(self, username):
+        user = self.get_user(username)
+        if user is None or user.disabled or self.get_user_in_db(user) is None:
+            return None
+        return user
 
-    def load_env(self):
-        global PRODUCTS
-        env = dotenv_values(".env")
-        self.init_balance = float(env["SIGNUP_BONUS"])
-        self.cost_efficiency = float(env["COST_EFFICIENCY"])
-        PRODUCTS = json.loads(env["SECRETARI_PRODUCT_ID_IOS"])["ver0"]["productIDs"]     #{"890842":8.99,"Yearly.bunny0":89.99,"monthly.bunny0":8.99}
-        print("Products of the hour:", PRODUCTS)
+    def authenticate_user(self, username, password):
+        user = self.get_active_user(username)
+        if user is None or not verify_password(password, user.hashed_password):
+            return None
+        return UserOut(**user.model_dump())
 
     # keep a record of all the purchase and subscriptions a customer made.
     # process message from Apple notification server. UserId is the only identifier of the user.
     def recharge_user(self, userId: str, transaction: Purchase):
-        mmsid = self.client.MMOpen("", self.mid, "last")
+        mmsid = self.client.MMOpen(self.get_sid(), self.mid, "last")
         user = UserInDB(**json.loads(self.client.Hget(mmsid, USER_ACCOUNT_KEY, userId)))
 
         # user.id is assigned to transaction.appAccountToken before purchase, so that we know who paid for the productId.
         # Now get the mimei file where all user data is stored, and append new purchase data to it.
         mmsid = self.client.MMOpen(self.sid, user.mid, "cur")
         user = UserInDB(**json.loads(self.client.MFGetObject(mmsid)))
+        if any(item.get("transactionId") == transaction.transactionId for item in user.purchase_history or []):
+            return user
 
         # transaction from Apple use local currency for price. Get USD price.
-        dollar_amount = float(PRODUCTS[transaction.productId])
+        dollar_amount = float(self.products[transaction.productId])
         
         # remember the dollar balance at the time of recharge, in case of a refund, need to know how much left to refund
         transaction.currentBalance = user.dollar_balance
@@ -61,19 +78,20 @@ class LeitherAPI:
 
         self.client.MFSetObject(mmsid, json.dumps(user.model_dump()))
         self.client.MMBackup(self.sid, user.mid, "", "delRef=true")
-        print("After recharge:", user)
         return user
 
     def subscribed(self, userId: str, transaction: Purchase):
-        mmsid = self.client.MMOpen("", self.mid, "last")
+        mmsid = self.client.MMOpen(self.get_sid(), self.mid, "last")
         user = UserInDB(**json.loads(self.client.Hget(mmsid, USER_ACCOUNT_KEY, userId)))
 
         mmsid = self.client.MMOpen(self.sid, user.mid, "cur")
         user = UserInDB(**json.loads(self.client.MFGetObject(mmsid)))
+        if any(item.get("transactionId") == transaction.transactionId for item in user.purchase_history or []):
+            return
 
         # transaction from Apple use local currency for price. Get USD price.
         # record total income from the user
-        user.accured_total += float(PRODUCTS[transaction.productId])
+        user.accured_total += float(self.products[transaction.productId])
         if user.purchase_history is None:
             user.purchase_history = [transaction.model_dump()]
         else:
@@ -81,7 +99,6 @@ class LeitherAPI:
 
         self.client.MFSetObject(mmsid, json.dumps(user.model_dump()))
         self.client.MMBackup(self.sid, user.mid, "", "delRef=true")
-        print("After subscription:", user)
 
     def get_sid(self) -> str:
         if time.time() - self.sid_time > 3600:
@@ -91,7 +108,7 @@ class LeitherAPI:
             self.sid_time = time.time()
 
             # reload some parameters. Every hour with the sid update
-            self.load_env()
+            # Runtime refresh owns non-secret settings.
 
             # publish data changes every hour
             self.client.MiMeiPublish(self.sid, "", self.mid)
@@ -109,7 +126,7 @@ class LeitherAPI:
             return None
         return json.loads(user_str).get("username")
 
-    def register_temp_user(self, user: UserInDB) -> UserOut:
+    def register_temp_user(self, user: UserInDB, password: str) -> UserOut:
         user.mid = self.create_user_mm(user.username)
 
         # If the mm does not exist, open its "last" version will result in an exception. User "cur" instead.
@@ -117,9 +134,12 @@ class LeitherAPI:
         if self.client.MFGetObject(mmsid):
             # the created mid is not empty, the username is taken.
             mmsid = self.client.MMOpen(self.sid, user.mid, "last")
-            user = json.loads(self.client.MFGetObject(mmsid))
-            print("Temp user exists. Reuse it.", user)
-            return UserOut(**user)
+            existing = UserInDB(**json.loads(self.client.MFGetObject(mmsid)))
+            if existing.id != existing.username or not verify_password(password, existing.hashed_password):
+                return None
+            if self.get_user_in_db(existing) is None:
+                return None
+            return UserOut(**existing.model_dump())
 
         # user's device identifier is used as username for temp account. After user regisetered with a username,
         # user.id will still be used as index in the main user db, and appAccountToken in Transaction.
@@ -127,7 +147,7 @@ class LeitherAPI:
         user.id = user.username
         user.dollar_balance = self.init_balance     # singup bonus offered for free trial.
         user.token_count = 0
-        user.monthly_usage = {datetime.now().month: 0}      # to enforce the spending cap of an user.
+        user.monthly_usage = {str(datetime.now().month): 0}      # to enforce the spending cap of an user.
         user.dollar_usage = 0
         user.creation_date = time.time()    # required by Apple to know how long the user has been.
         user.timestamp = user.creation_date     # updated each time the user used service.
@@ -142,7 +162,6 @@ class LeitherAPI:
         self.client.Hset(mmsid, USER_ACCOUNT_KEY, user.id.upper(), user_str)    # user.id always as index to user object in main DB.
         self.client.MMBackup(self.sid, self.mid, "", "delRef=true")
         self.client.MiMeiPublish(self.sid, "", self.mid)
-        print("temp user created:", user)
         return UserOut(**user.model_dump())
 
     # The function is called when user create a real account by providing personal information.
@@ -154,17 +173,15 @@ class LeitherAPI:
 
         if user_in_mm:
             # the mimei file is not empty, the username is taken.
-            print("username is taken", user_in_mm)
             return None
         else:
             # the mimei file is empty, let's check index mimei db, which is indexed by user.id
             user_in_db = self.client.Hget(self.client.MMOpen(self.sid, self.mid, "last"), USER_ACCOUNT_KEY, user_in.id)
-            print("user in db", user_in_db)
             if not user_in_db:
                 # no record of user_in.id in index db too and no mimei file exists, create one.
                 user_in.dollar_balance = self.init_balance     # singup bonus offered for free trial.
                 user_in.token_count = 0
-                user_in.monthly_usage = {datetime.now().month: 0}      # to enforce the spending cap of an user.
+                user_in.monthly_usage = {str(datetime.now().month): 0}      # to enforce the spending cap of an user.
                 user_in.dollar_usage = 0
                 user_in.creation_date = time.time()    # required by Apple to know how long the user has been.
                 user_in.timestamp = user_in.creation_date     # updated each time the user used service.
@@ -197,7 +214,6 @@ class LeitherAPI:
 
                 # new Mimei id that is genereated with real username, so the mimei can be found with username quickly.
                 user_in_mm.mid = mid
-                print("After copy. user in db:", user_in_mm)
 
                 # create new mimei for the incoming user object
                 user_str = json.dumps(user_in_mm.model_dump())
@@ -251,13 +267,14 @@ class LeitherAPI:
             # print("get_user() found: ", user_mid)
             return UserInDB(**json.loads(user))
         else:
-            print("get_user() cannot found", username)
             return None
 
     # check user record in index db
     def get_user_in_db(self, user: UserInDB) -> UserInDB:
         mmsid = self.client.MMOpen(self.get_sid(), self.mid, "last")
         r = self.client.Hget(mmsid, USER_ACCOUNT_KEY, user.id)
+        if not r and user.id:
+            r = self.client.Hget(mmsid, USER_ACCOUNT_KEY, user.id.upper())
         if not r:
             return None
         else:
@@ -267,41 +284,43 @@ class LeitherAPI:
             return user_in_db
         
     def cash_coupon(self, user_in: UserInDB, coupon: str):
-        mmsid = self.client.MMOpen(self.get_sid(), self.mid, "cur")
-        coupon_in_db = self.client.Hget(mmsid, MIMEI_COUPON_KEY, coupon)
-        # coupon_in_db = {model:"gpt-4-turbo", redeemed: false, amount: 1001000, expiration_date: 1672588674}
-        if not coupon_in_db and not coupon_in_db.used and time.time() < coupon_in_db.expiration_date:
+        database = self.client.MMOpen(self.get_sid(), self.mid, "cur")
+        raw = self.client.Hget(database, MIMEI_COUPON_KEY, coupon)
+        if not raw:
             return False
-        # redeem the coupon
-        mmsid = self.client.MMOpen(self.sid, user_in.mid, "cur")
-        user_in.dollar_balance += coupon_in_db.amount
-        self.client.MFSetObject(mmsid, json.dumps(user_in.model_dump()))
-        self.client.MMBackup(self.sid, user_in.mid, "", "delRef=true")
-
-        coupon_in_db.redeemed = True
-        coupon_in_db.expiration_date = time.time()
-        self.client.Hset(mmsid, MIMEI_COUPON_KEY, coupon, json.dumps(coupon_in_db))
+        record = json.loads(raw) if isinstance(raw, (str, bytes)) else dict(raw)
+        if record.get("redeemed") or record.get("used") or float(record.get("expiration_date", 0)) <= time.time():
+            return False
+        user = self.get_active_user(user_in.username)
+        if user is None:
+            return False
+        user.dollar_balance += float(record["amount"])
+        self.update_user(user)
+        record["redeemed"] = True
+        record["expiration_date"] = time.time()
+        self.client.Hset(database, MIMEI_COUPON_KEY, coupon, json.dumps(record))
         self.client.MMBackup(self.sid, self.mid, "", "delRef=true")
         self.client.MiMeiPublish(self.sid, "", self.mid)
         return True
 
     def bookkeeping(self, total_cost: float, token_cost: int, user_in_db: UserInDB):
-        # update monthly expense. Times the cost efficiency to include profit.
+        # Refresh the stored account so purchases during a stream are not overwritten.
+        user = self.get_user(user_in_db.username)
+        if user is None:
+            raise RuntimeError("Account no longer available for usage accounting")
         dollar_cost = total_cost * self.cost_efficiency
-        user_in_db.dollar_usage += dollar_cost    # total usage in dollar amount. Full history
-        user_in_db.dollar_balance -= dollar_cost  # keep sync with device
-        user_in_db.token_count += int(token_cost * self.cost_efficiency)
-
-        last_month = datetime.fromtimestamp(user_in_db.timestamp).month
-        current_month = datetime.now().month
-        if last_month != current_month:
-            user_in_db.monthly_usage[str(current_month)] = dollar_cost       # a new month
-        else:
-            user_in_db.monthly_usage[str(current_month)] += dollar_cost     # usage of the month
-        user_in_db.timestamp = time.time()
-        print("In bookkeeper, user in db:", UserOut(**user_in_db.model_dump()))
-        sys.stdout.flush()
-        
-        mmsid_cur = self.client.MMOpen(self.get_sid(), user_in_db.mid, "cur")
-        self.client.MFSetObject(mmsid_cur, json.dumps(user_in_db.model_dump()))
-        self.client.MMBackup(self.sid, user_in_db.mid, "", "delRef=true")
+        billed_tokens = int(token_cost * self.cost_efficiency)
+        user.dollar_usage += dollar_cost
+        user.dollar_balance -= dollar_cost
+        user.token_count += billed_tokens
+        now = datetime.now()
+        previous = datetime.fromtimestamp(user.timestamp)
+        month = str(now.month)
+        user.monthly_usage = user.monthly_usage or {}
+        previous_usage = user.monthly_usage.get(month, 0) if (previous.year, previous.month) == (now.year, now.month) else 0
+        user.monthly_usage[month] = previous_usage + dollar_cost
+        user.timestamp = time.time()
+        mmsid = self.client.MMOpen(self.get_sid(), user.mid, "cur")
+        self.client.MFSetObject(mmsid, json.dumps(user.model_dump()))
+        self.client.MMBackup(self.sid, user.mid, "", "delRef=true")
+        return {"cost": dollar_cost, "tokens": billed_tokens}

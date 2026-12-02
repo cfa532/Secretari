@@ -1,6 +1,8 @@
 import hashlib
 import os
 import base64
+import binascii
+import hmac
 ROUNDS = 1000
 
 def get_password_hash(password):
@@ -12,15 +14,12 @@ def get_password_hash(password):
     return storage
 
 def verify_password(plain_password, hashed_password):
-    storage_bytes = base64.b64decode(hashed_password.encode('utf-8'))
-    salt_from_storage = storage_bytes[:16]
-    hashed_from_storage = storage_bytes[16:]
-
-    # Ensure the password is encoded before hashing
-    password_to_verify = plain_password.encode('utf-8')
-    new_hashed = hashlib.pbkdf2_hmac('sha256', password_to_verify, salt_from_storage, ROUNDS)
-
-    if new_hashed == hashed_from_storage:
-        return True
-    else:
+    """Retain the existing hash format while rejecting malformed hashes safely."""
+    try:
+        storage = base64.b64decode(hashed_password.encode("utf-8"), validate=True)
+    except (ValueError, binascii.Error, AttributeError):
         return False
+    if len(storage) != 48:
+        return False
+    candidate = hashlib.pbkdf2_hmac("sha256", plain_password.encode("utf-8"), storage[:16], ROUNDS)
+    return hmac.compare_digest(candidate, storage[16:])

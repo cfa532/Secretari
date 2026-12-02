@@ -1,7 +1,7 @@
 from fastapi import WebSocket
 import sys, ipaddress, re, time
 from typing import Union
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from enum import Enum
 
 # Function to check if an IP is a local network IP
@@ -62,8 +62,8 @@ class UserIn(User):
 class UserInDB(UserOut):
     mid: Union[str, None] = None            # the user's mid, which is a mimei file
     hashed_password: str
-    creation_date: float = time.time()              # when user is created
-    timestamp: float = time.time()                  # last time service is used
+    creation_date: float = Field(default_factory=time.time)              # when user is created
+    timestamp: float = Field(default_factory=time.time)                  # last time service is used
     dollar_usage: float = 0.0                       # accumulated dollar usage. Ignorant of LLM model
     accured_total: float = 0.0                      # accumulated revenue, consumables and subscriptions.
     purchase_history: Union[list, None] = None      # purchase history. {productID, purchase date, amount, balance} 
@@ -72,18 +72,18 @@ class UserInDB(UserOut):
 
 class ConnectionManager:
     def __init__(self):
-        self.active_connections: list[WebSocket] = []
+        self.active_connections: set[WebSocket] = set()
 
     async def connect(self, websocket: WebSocket):
         await websocket.accept()
-        self.active_connections.append(websocket)
+        self.active_connections.add(websocket)
 
     def disconnect(self, websocket: WebSocket):
-        self.active_connections.remove(websocket)
+        self.active_connections.discard(websocket)
 
     async def send_personal_message(self, message: str, websocket: WebSocket):
         await websocket.send_text(message)
 
     async def broadcast(self, message: str):
-        for connection in self.active_connections:
+        for connection in tuple(self.active_connections):
             await connection.send_text(message)
