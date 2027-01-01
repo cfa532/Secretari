@@ -55,3 +55,4 @@ server/*.sqlite3
 *.tmp
 *.temp
 /.claude
+.DS_Store
